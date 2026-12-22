@@ -13,5 +13,6 @@ public sealed class ShipmentsController(IShipmentService service) : ControllerBa
     public Task<ShipmentResponse> Get(Guid orderId, CancellationToken ct) => service.GetForOrderAsync(orderId, ct);
 
     [HttpGet("api/shipments/awaiting"), HasPermission(PermissionCodes.Shipments.Book)]
-    public Task<List<AwaitingShipmentResponse>> Awaiting(CancellationToken ct) => service.AwaitingAsync(ct);
+    public Task<PagedResult<AwaitingShipmentResponse>> Awaiting([FromQuery] PageQuery query, CancellationToken ct) =>
+        service.AwaitingAsync(query, ct);
 }

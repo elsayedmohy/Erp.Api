@@ -68,5 +68,7 @@ public sealed class WebhookEventService(AppDbContext dbContext, IBusinessClock c
             e.Success,
             e.AmountMinor == null ? null : e.AmountMinor / 100m,
             e.Currency,
-            e.ProcessingAttempts, e.NextAttemptAt, e.ProcessedAt);
+            e.ProcessingAttempts, e.NextAttemptAt, e.ProcessedAt,
+            dbContext.Users.Where(u => u.Id == e.ResolvedById).Select(u => u.FirstName + " " + u.LastName).FirstOrDefault(),
+            e.ResolvedAt, e.ResolutionNote);
 }

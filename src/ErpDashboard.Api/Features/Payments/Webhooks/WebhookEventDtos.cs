@@ -27,6 +27,9 @@ public sealed record WebhookEventResponse(
     string? Currency,
     int ProcessingAttempts,
     DateTime? NextAttemptAt,
-    DateTime? ProcessedAt);
+    DateTime? ProcessedAt,
+    string? ResolvedByName,
+    DateTime? ResolvedAt,
+    string? ResolutionNote);
 
 public sealed record WebhookEventDetailsResponse(WebhookEventResponse Event, string Payload);

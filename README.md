@@ -516,7 +516,7 @@ Furniture is moved by **the company's own trucks** and by **known outside truck 
 | **Quote** | `GET /api/shipping-quotes?governorate=Giza` lists every active carrier with price, availability and the reason if unavailable, and returns `cheapestCarrierId`. Ties prefer company trucks, then name. |
 | **Shipment** | One per order. It can use **several vehicles from different carriers**. Each vehicle stores its carrier name and price at booking time. Tracking number `SHP-yyyy-000001`. |
 | **Booking** | `POST /api/orders/{id}/shipment` for Confirmed or Preparing orders that have a governorate. It locks the order row, so booking, cancelling and shipping cannot interleave. |
-| **Awaiting list** | `GET /api/shipments/awaiting`: orders ready to ship, without prices, for the Inventory Manager (who cannot open orders themselves). |
+| **Awaiting list** | `GET /api/shipments/awaiting`: orders ready to ship, oldest first, paged, searchable by showroom, without prices, for the Inventory Manager (who cannot open orders themselves). |
 | **Order link** | `Shipped` requires a booked shipment (`shipment_required`). Cancelling the order cancels its shipment. |
 
 ```mermaid
@@ -796,7 +796,7 @@ Some money cannot be handled automatically: a refund Paymob refused or only part
 | `GET /payments/refunds?status=` | Failed refunds by default, with invoice number, amount and error |
 | `POST /payments/refunds/{id}/retry` | Back to the refund worker. It **asks Paymob for the transaction first**, so a refund already done (or partly done) is never sent again |
 | `POST /payments/refunds/{id}/resolve` `{note}` | Money returned another way: `RefundedManually`, with who, when and why |
-| `POST /payments/webhook-events/{id}/resolve` `{note}` | Closes an event: `Resolved` |
+| `POST /payments/webhook-events/{id}/resolve` `{note}` | Closes an event: `Resolved`. The event then shows who closed it, when and the note |
 
 Each action is one UPDATE on the status it expects, so two people acting at once cannot both succeed (the second gets 409 `invalid_transition`). Notes are stored but never logged.
 
@@ -975,7 +975,7 @@ Every error is RFC 9110 ProblemDetails with `correlationId`. Some carry a `code`
 | `Finance:DefaultDueDays` | 30 | Invoice due date |
 | `Sales:DiscountApprovalThresholdPercent` | 10 | Above this, orders need approval |
 | `Payments:Provider` | "" | `paymob` or empty (online payments disabled) |
-| `Payments:Paymob:SecretKey`, `PublicKey`, `HmacSecret`, `IntegrationId` | – | **Secrets**: user-secrets locally, environment variables in production |
+| `Payments:Paymob:ApiKey`, `SecretKey`, `PublicKey`, `HmacSecret`, `IntegrationId` | – | **Secrets**: user-secrets locally, environment variables in production |
 | `Payments:Paymob:ApiBaseUrl` | https://accept.paymob.com | |
 | `Payments:Paymob:CheckoutBaseUrl` | https://eg.checkout.paymob.com | |
 | `Payments:Paymob:NotificationUrl`, `RedirectionUrl` | – | Public URL of `/api/payments/webhook` and of the frontend |
@@ -1064,6 +1064,8 @@ Tests run with coverage (`coverage.runsettings`: the API assembly only, migratio
 
 ```
 browser ──► nginx :443 (TLS)  ── :80 redirects to https
+               │  /          the portal (files inside the nginx image)
+               │  /api, /health ──► api
                │  backend network 172.30.240.0/24, nothing else published
                ▼
    migrate (one-shot) ──► api (health-checked, 512 MB, restarts) ──► postgres (no ports)
@@ -1073,6 +1075,7 @@ browser ──► nginx :443 (TLS)  ── :80 redirects to https
 
 | Part | Detail |
 |---|---|
+| **portal** | Built from the ERP-Portal checkout (`PORTAL_DIR`, by default next to this repository) into the nginx image. Unknown addresses get its `index.html`, a missing file gets 404. `index.html` is never cached, hashed files for a year. Its content policy allows scripts only from its own files |
 | **nginx** | TLS 1.2/1.3, `server_tokens off`, overwrites `X-Forwarded-For`, 1 MB bodies, gzip for JSON, no query strings in its access log |
 | **migrate** | Runs migrations, roles and the admin, then exits. The api starts only if it exited with 0, so two instances never race to migrate and a failed migration never serves traffic |
 | **api** | `ASPNETCORE_ENVIRONMENT=Production` (Swagger off, HSTS on). Health check on `/health/ready` through bash `/dev/tcp` (the image has no curl). Trusts forwarded headers from the backend network only |
@@ -1086,12 +1089,33 @@ deploy/scripts/make-cert.sh erp.local               # self-signed certificate
 echo "127.0.0.1 erp.local" | sudo tee -a /etc/hosts
 docker compose -f deploy/compose.prod.yaml --env-file deploy/.env.prod up -d --build
 
-deploy/scripts/smoke.sh                             # https redirect, ready, headers, no Server header, no Swagger, admin login, dashboard
+deploy/scripts/smoke.sh                             # https redirect, ready, headers, portal, no Swagger, admin login, dashboard
 deploy/scripts/backup-now.sh                        # a backup before a change
 deploy/scripts/restore-check.sh deploy/backups/<file>.dump   # restores into a throwaway Postgres and counts rows
 ```
 
-`deploy/.env.prod`, `deploy/certs/` and `deploy/backups/` are git-ignored.
+`deploy/.env.prod`, `deploy/certs/` and `deploy/backups/` are git-ignored. The portal and the API are released
+together: rebuild with `up -d --build` after updating either checkout. If something else on the machine uses
+ports 80 and 443, set `HTTP_PORT` and `HTTPS_PORT` in `deploy/.env.prod`.
+
+### Turn on online payments
+
+Set `PAYMENTS_PROVIDER=paymob` and the five `PAYMOB_…` values in `deploy/.env.prod`, then `up -d` again. The
+API refuses to start if one is missing. The webhook and return addresses are derived from `PUBLIC_HOST`:
+`https://<host>/api/payments/webhook` and `https://<host>/payment-result`.
+
+Money is recorded only from the webhook, so **Paymob must be able to reach that address from the internet**, with
+a real certificate. `erp.local` works for everything except this; use a public test host or a tunnel, and put
+its name in `PUBLIC_HOST`.
+
+Check it in the sandbox (test keys and Paymob's published test cards) before using live keys:
+
+| Do | Expect |
+|---|---|
+| Create an order, "Pay online", pay with a test card | Checkout Completed; the order has a shipment and an invoice with the checkout's total, paid |
+| The same with a card that is declined | The checkout stays open and can be paid again |
+| Start a checkout and leave it for 30 minutes | Checkout Expired, order cancelled, stock released |
+| Start "Pay online" on an invoice, record the full amount as cash, then pay the open page | Finance → Refunds shows it as Voided or Refunded |
 
 ---
 
