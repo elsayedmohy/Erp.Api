@@ -104,6 +104,11 @@ public class RolePermissionChangeTests(ApiFactory factory)
             new { firstName = "Role", lastName = "Editor", roleId });
         Assert.Equal(HttpStatusCode.OK, assign.StatusCode);
 
+        using var profile = JsonDocument.Parse(
+            await (await SendAsync(HttpMethod.Get, "/api/profile/me", editor)).Content.ReadAsStringAsync());
+        Assert.Equal(editorPermissions,
+            profile.RootElement.GetProperty("permissions").EnumerateArray().Select(p => p.GetString()!));
+
         var escalate = await PutRoleAsync(editor, roleId, roleName,
             [.. editorPermissions, PermissionCodes.Users.Write]);
 

@@ -30,6 +30,14 @@ public sealed class ShipmentService(
             Clean(v.PlateNumber), Clean(v.DriverPhone))).ToList();
 
         await using var transaction = await dbContext.Database.BeginTransactionAsync(ct);
+        await LockOrderAsync(orderId, ct);
+        // The checkout books its own shipment once paid; a second one would cancel the paid order.
+        if (await dbContext.OrderCheckouts.AnyAsync(
+                c => c.OrderId == orderId && c.Status == CheckoutStatus.AwaitingPayment, ct))
+            throw new ConflictException(
+                "A payment for this order is in progress. Its shipment is booked automatically once it is paid.",
+                code: "checkout_in_progress");
+
         var shipment = await BookInTransactionAsync(orderId, vehicles, userId, ct);
         await transaction.CommitAsync(ct);
         return ToResponse(shipment);
@@ -38,9 +46,7 @@ public sealed class ShipmentService(
     public async Task<Shipment> BookInTransactionAsync(
         Guid orderId, IReadOnlyList<VehicleToBook> vehicles, Guid? bookedById, CancellationToken ct)
     {
-        // Serialises with cancel and with Shipped, which both update this row.
-        await dbContext.Database.ExecuteSqlInterpolatedAsync(
-            $"""SELECT 1 FROM "Orders" WHERE "Id" = {orderId} FOR UPDATE""", ct);
+        await LockOrderAsync(orderId, ct);
 
         // Callers already decided visibility; background callers have no user.
         var order = await dbContext.Orders.IgnoreQueryFilters([QueryFilters.Showroom]).AsNoTracking()
@@ -106,6 +112,11 @@ public sealed class ShipmentService(
                 o.Id, o.Showroom!.Name, o.Status, o.OrderDate, o.ShippingGovernorate, o.ShippingAddress))
             .Take(200)
             .ToListAsync(ct);
+
+    /// Serialises with cancel and Shipped, which update this row, and with starting a checkout, which locks it.
+    private Task LockOrderAsync(Guid orderId, CancellationToken ct) =>
+        dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""SELECT 1 FROM "Orders" WHERE "Id" = {orderId} FOR UPDATE""", ct);
 
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 

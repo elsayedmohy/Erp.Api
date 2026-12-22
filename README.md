@@ -727,7 +727,7 @@ Departments and employees, soft-deleted. Salary is returned only with `employees
 
 - Users have one role, an optional showroom (for showroom users) and a list of warehouses they may use.
 - Roles are editable sets of permission codes. System roles cannot be deleted or renamed, and Admin's permissions cannot be edited.
-- `GET /api/profile/me` returns the current user and their role.
+- `GET /api/profile/me` returns the current user, their role and its permission codes, so a client can show what the user may do (custom roles included).
 
 ### 6.12 Dashboard
 
@@ -940,9 +940,9 @@ Every error is RFC 9110 ProblemDetails with `correlationId`. Some carry a `code`
 | 409 | `shipment_required` | Marking an order Shipped without a booked shipment |
 | 409 | `not_bookable` | Booking a shipment for an order that is not Confirmed/Preparing |
 | 409 | `governorate_missing` | Booking or checkout for an order with no governorate |
-| 409 | `already_booked` | The order already has a shipment |
+| 409 | `already_booked` | The order already has a shipment (booking again, or starting a checkout) |
 | 409 | `not_checkoutable` | Checkout on an order that is not Draft or Confirmed |
-| 409 | `checkout_in_progress` | The order already has a checkout awaiting payment |
+| 409 | `checkout_in_progress` | The order already has a checkout awaiting payment (starting another, or booking a shipment by hand) |
 | 409 | `showroom_has_open_business` | Deleting a showroom with open orders or unpaid invoices. Includes `openOrders`, `unpaidInvoices` |
 | 409 | `in_use` | Deleting a supplier that has purchase orders |
 | 409 | `foreign_key` | Any other change that conflicts with related records (safety net) |

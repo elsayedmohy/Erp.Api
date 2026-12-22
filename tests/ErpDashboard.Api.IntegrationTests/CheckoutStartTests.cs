@@ -185,6 +185,49 @@ public class CheckoutStartTests : IDisposable
         Assert.Single(body.GetProperty("vehicles").EnumerateArray());
     }
 
+    // Paying for an order that already has a shipment could never complete: it would be cancelled and refunded.
+    [Fact]
+    public async Task OrderWithAShipment_CannotBeCheckedOut()
+    {
+        var s = await Kit.ScenarioAsync();
+        await OrderFlow.SubmitAsync(_client, s.Sales, s.OrderId);
+        Assert.Equal(HttpStatusCode.Created, (await BookAsync(s)).StatusCode);
 
-    
+        var response = await Kit.CheckoutAsync(s.Sales, s.OrderId, s.CarrierId);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("already_booked", await Kit.CodeAsync(response));
+        Assert.Empty(factory.Payments.Requests);
+    }
+
+    [Fact]
+    public async Task Shipment_CannotBeBooked_WhileACheckoutAwaitsPayment()
+    {
+        var s = await Kit.ScenarioAsync();
+        Assert.Equal(HttpStatusCode.OK, (await Kit.CheckoutAsync(s.Sales, s.OrderId, s.CarrierId)).StatusCode);
+
+        var response = await BookAsync(s);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("checkout_in_progress", await Kit.CodeAsync(response));
+    }
+
+    [Fact]
+    public async Task CheckoutAndBooking_AtTheSameTime_OnlyOneWins()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var s = await Kit.ScenarioAsync();
+            await OrderFlow.SubmitAsync(_client, s.Sales, s.OrderId);
+
+            var responses = await Task.WhenAll(Kit.CheckoutAsync(s.Sales, s.OrderId, s.CarrierId), BookAsync(s));
+
+            Assert.Single(responses, r => r.IsSuccessStatusCode);
+            Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Conflict);
+        }
+    }
+
+    private Task<HttpResponseMessage> BookAsync(CheckoutTestKit.Scenario s) =>
+        OrderFlow.SendAsync(_client, HttpMethod.Post, $"/api/orders/{s.OrderId}/shipment", s.Manager, version: null,
+            new { vehicles = new[] { new { carrierId = s.CarrierId } } });
 }

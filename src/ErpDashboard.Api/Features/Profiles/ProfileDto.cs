@@ -7,5 +7,6 @@ public record ProfileResponse(
     string LastName,
     string Email,
     string? PhoneNumber,
-    RoleSummeryResponse Role
+    RoleSummeryResponse Role,
+    IReadOnlyList<string> Permissions
 );
