@@ -84,6 +84,8 @@ public sealed class CheckoutService(
             .Select(s => new PayerDetails(s.Name, s.Email, s.PhoneNumber))
             .SingleAsync(ct);
 
+        await SaveUnlessBookedAsync(orderId, attempt, ct);
+
         try
         {
             await payments.StartAsync(attempt, $"Order {orderId.ToString("N")[..8].ToUpperInvariant()}", payer, ct);
@@ -117,6 +119,23 @@ public sealed class CheckoutService(
                 .Select(a => a.CheckoutUrl).SingleOrDefaultAsync(ct)
             : null;
         return ToResponse(checkout, url);
+    }
+
+    /// Same order row lock as booking a shipment, so an order never gets a shipment and an open checkout at once:
+    /// the customer would pay for an order that can only be cancelled and refunded.
+    private async Task SaveUnlessBookedAsync(Guid orderId, PaymentAttempt attempt, CancellationToken ct)
+    {
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(ct);
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""SELECT 1 FROM "Orders" WHERE "Id" = {orderId} FOR UPDATE""", ct);
+
+        if (await dbContext.Shipments.AnyAsync(s => s.OrderId == orderId, ct))
+            throw new ConflictException("This order already has a shipment, so it cannot be paid through checkout.",
+                code: "already_booked");
+
+        dbContext.PaymentAttempts.Add(attempt);
+        await dbContext.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
     }
 
     private (decimal Goods, decimal Shipping) Amounts(IEnumerable<OrderLine> lines, List<PricedVehicle> vehicles)

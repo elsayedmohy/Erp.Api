@@ -16,7 +16,8 @@ public class ProfileService(
                 u.LastName,
                 u.Email,
                 u.PhoneNumber,
-                new RoleSummeryResponse(u.Role.Id , u.Role.Name))).FirstOrDefaultAsync();
+                new RoleSummeryResponse(u.Role.Id , u.Role.Name),
+                u.Role.Permissions)).FirstOrDefaultAsync();
 
         if (profile is null)
             throw new Exception("Profile not found");
