@@ -31,6 +31,7 @@ public sealed class InvoiceQueries(
 
         if (query.GetSearchPattern() is { } p)
             q = q.Where(i => i.Number != null && EF.Functions.ILike(i.Number, p, @"\"));
+        if (query.Status is { } status) q = q.Where(i => i.Status == status);
         if (query.ShowroomId is { } cid) q = q.Where(i => i.ShowroomId == cid);
         if (query.From is { } from) q = q.Where(i => i.InvoiceDate >= from);
         if (query.To is { } to) q = q.Where(i => i.InvoiceDate <= to);
