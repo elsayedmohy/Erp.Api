@@ -78,6 +78,66 @@ public class CheckoutCompletionTests(ApiFactory factory) : IDisposable
         Assert.False(await Kit.Db(db => db.Shipments.AnyAsync(s => s.OrderId == c.OrderId)));
     }
 
+    // Cancelling would release the goods and leave the customer's money with nothing pointing to it.
+    [Fact]
+    public async Task PaidOrder_CannotBeCancelled_UntilItsInvoiceIsFullyCredited()
+    {
+        var c = await StartedAsync();
+        await PayAsync(c);
+        var accountant = await Kit.TokenAsync(RoleIds.Accountant);
+        var invoice = await Kit.Db(db => Invoices(db).Include(i => i.InvoiceLines).SingleAsync(i => i.OrderId == c.OrderId));
+        var goods = invoice.InvoiceLines.Single(l => l.TaxRate > 0).Id;       // 200 net + 28 tax
+        var shipping = invoice.InvoiceLines.Single(l => l.TaxRate == 0).Id;   // 500 net
+
+        await AssertRefusedAsync();
+        // Three parts: their rounded taxes add up to 27.99, not 28.00. It is still a full credit.
+        await CreditAsync(goods, 66.67m);
+        await CreditAsync(goods, 66.67m);
+        await CreditAsync(goods, 66.66m);
+        await AssertRefusedAsync();
+        await CreditAsync(shipping, 500m);
+
+        var cancelled = await OrderFlow.CancelAsync(_client, c.Scenario.Manager, c.OrderId);
+
+        Assert.True(cancelled.StatusCode == HttpStatusCode.OK, await cancelled.Content.ReadAsStringAsync());
+        Assert.Equal(OrderStatus.Cancelled, await Kit.StatusAsync(c.OrderId));
+        Assert.Equal(0, await ReservedAsync(c.ProductId));
+
+        async Task AssertRefusedAsync()
+        {
+            var refused = await OrderFlow.CancelAsync(_client, c.Scenario.Manager, c.OrderId);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Equal("order_paid", await Kit.CodeAsync(refused));
+            Assert.Equal(OrderStatus.Confirmed, await Kit.StatusAsync(c.OrderId));
+            Assert.Equal(2, await ReservedAsync(c.ProductId));
+            Assert.Equal(ShipmentStatus.Booked,
+                await Kit.Db(db => db.Shipments.Where(x => x.OrderId == c.OrderId).Select(x => x.Status).SingleAsync()));
+        }
+
+        async Task CreditAsync(Guid invoiceLineId, decimal netAmount)
+        {
+            var credited = await OrderFlow.SendAsync(_client, HttpMethod.Post, $"/api/invoices/{invoice.Id}/credit-notes",
+                accountant, version: null, new { reason = "Order cancelled", lines = new[] { new { invoiceLineId, netAmount } } });
+            Assert.True(credited.StatusCode == HttpStatusCode.Created, await credited.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
+    public async Task PaymentAndCancel_AtTheSameTime_NeverLeaveACancelledOrderWithAPaidInvoice()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var c = await StartedAsync();
+            await PostAsync(c);
+
+            await Task.WhenAll(DrainWebhooksAsync(), OrderFlow.CancelAsync(_client, c.Scenario.Manager, c.OrderId));
+
+            var cancelled = await Kit.StatusAsync(c.OrderId) == OrderStatus.Cancelled;
+            var invoiced = await Kit.Db(db => Invoices(db).AnyAsync(x => x.OrderId == c.OrderId));
+            Assert.True(cancelled != invoiced, $"cancelled: {cancelled}, invoiced: {invoiced}");
+        }
+    }
+
     // ----- failure points: shipping fails after payment -----
 
     [Fact]

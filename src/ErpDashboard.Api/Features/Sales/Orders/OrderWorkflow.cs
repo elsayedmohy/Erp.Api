@@ -69,7 +69,11 @@ public sealed class OrderWorkflow(
         var order = await dbContext.LoadForChangeAsync(id, expectedVersion, ct);
 
         return await MoveAsync(order, expectedVersion, OrderStatus.Cancelled, userId, request.Reason.Trim(), ct,
-            sideEffects: () => UndoReservationAsync(order, ct));
+            sideEffects: async () =>
+            {
+                await EnsureNotPaidAsync(order.Id, ct);
+                await UndoReservationAsync(order, ct);
+            });
     }
 
     /// Requires an open transaction (the caller's). No user and no version: it only wins if the status is
@@ -134,6 +138,25 @@ public sealed class OrderWorkflow(
     }
 
     // ---------- side effects ----------
+
+    /// An order still open to cancelling has an invoice only if it was paid at checkout. Runs after the claim:
+    /// checkout completion locks the same row, so its invoice is either visible here or never issued.
+    private async Task EnsureNotPaidAsync(Guid orderId, CancellationToken ct)
+    {
+        var invoice = await dbContext.Invoices.AsNoTracking()
+            .Include(i => i.InvoiceLines)
+            .Include(i => i.CreditNotes).ThenInclude(c => c.Lines)
+            .SingleOrDefaultAsync(i => i.OrderId == orderId, ct);
+        if (invoice is null)
+            return;
+
+        // Net amounts: tax is rounded per credit note, so totals can miss a full credit by a piaster.
+        var credited = invoice.CreditNotes.SelectMany(c => c.Lines).Sum(l => l.NetAmount);
+        if (credited < invoice.InvoiceLines.Sum(InvoiceFactory.LineNet))
+            throw new ConflictException(
+                $"This order is already paid. Credit invoice {invoice.Number} in full before cancelling it.",
+                code: "order_paid");
+    }
 
     /// Every way to Cancelled (cancel, reject, system cancel) undoes the same things.
     private async Task UndoReservationAsync(Order order, CancellationToken ct)
