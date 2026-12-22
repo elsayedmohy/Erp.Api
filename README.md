@@ -501,6 +501,7 @@ stateDiagram-v2
 | **History** | Every change is stored in `OrderStatusChanges`, with who, when and a reason. |
 | **Who can see** | Showroom users see only their showroom's orders (query filter). |
 | **Checkout entry** | `POST /orders/{id}/checkout` submits a Draft through the same `SubmitAsync`. If a discount needs approval the order stops at PendingApproval and checkout returns `AwaitingApproval`; it is started again after approval. See 6.8. |
+| **Paid orders** | An order paid at checkout can be cancelled only after credit notes cover its whole invoice, else 409 `order_paid`. The money itself is returned by hand; the invoice shows it as `refundDue`. |
 | **System cancel** | `CancelBySystemAsync` cancels without a user (checkout expiry, failed completion). Same rules as a manual cancel: releases stock, cancels the shipment, writes history with a system reason. |
 
 ### 6.5 Shipping
@@ -937,6 +938,7 @@ Every error is RFC 9110 ProblemDetails with `correlationId`. Some carry a `code`
 | 404 | – | Not found, **or outside your showroom scope** |
 | 409 | `order_changed` | `If-Match` version is stale |
 | 409 | `invalid_transition` | Order status move not allowed. Includes `currentStatus` and `allowedTransitions`. |
+| 409 | `order_paid` | Cancelling an order that was paid at checkout, before its invoice is fully credited |
 | 409 | `shipment_required` | Marking an order Shipped without a booked shipment |
 | 409 | `not_bookable` | Booking a shipment for an order that is not Confirmed/Preparing |
 | 409 | `governorate_missing` | Booking or checkout for an order with no governorate |
