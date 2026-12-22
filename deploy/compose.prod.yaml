@@ -1,4 +1,4 @@
-# Production-like stack on one machine: nginx (TLS) -> api -> postgres, plus a one-shot migration
+# Production-like stack on one machine: nginx (TLS, serves the portal) -> api -> postgres, plus a one-shot migration
 # and a daily backup. Run from the repo root:
 name: erp-prod
 
@@ -46,6 +46,19 @@ services:
       Cors__AllowedOrigins__0: https://${PUBLIC_HOST:-erp.local}
       Database__MigrateOnStartup: "false"
       Exports__Directory: /app/exports
+      # Empty provider = off: orders and invoices work, "Pay online" answers that it is not available.
+      Payments__Provider: ${PAYMENTS_PROVIDER:-}
+      Payments__Paymob__ApiKey: ${PAYMOB_API_KEY:-}
+      Payments__Paymob__SecretKey: ${PAYMOB_SECRET_KEY:-}
+      Payments__Paymob__PublicKey: ${PAYMOB_PUBLIC_KEY:-}
+      Payments__Paymob__HmacSecret: ${PAYMOB_HMAC_SECRET:-}
+      Payments__Paymob__IntegrationId: ${PAYMOB_INTEGRATION_ID:-0}
+      Payments__Paymob__NotificationUrl: https://${PUBLIC_HOST:-erp.local}/api/payments/webhook
+      Payments__Paymob__RedirectionUrl: https://${PUBLIC_HOST:-erp.local}/payment-result
+      Messaging__WhatsApp__Provider: ${WHATSAPP_PROVIDER:-}
+      Messaging__WhatsApp__OpenWa__BaseUrl: ${OPENWA_BASE_URL:-}
+      Messaging__WhatsApp__OpenWa__ApiKey: ${OPENWA_API_KEY:-}
+      Messaging__WhatsApp__OpenWa__SessionId: ${OPENWA_SESSION_ID:-}
       # nginx is the only proxy; trust X-Forwarded-* from the backend network only.
       ForwardedHeaders__KnownNetworks__0: 172.30.240.0/24
     depends_on:
@@ -77,13 +90,16 @@ services:
     logging: *logging
 
   nginx:
-    image: nginx:1.27-alpine
+    image: erp-web:${APP_VERSION:-local}
+    build:
+      context: ./nginx
+      additional_contexts:
+        portal: ${PORTAL_DIR:-../../ERP-Portal}
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./certs:/etc/nginx/certs:ro
     depends_on:
       api: { condition: service_healthy }

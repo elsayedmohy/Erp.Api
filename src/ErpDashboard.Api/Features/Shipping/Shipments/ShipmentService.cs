@@ -10,6 +10,12 @@ public sealed class ShipmentService(
 {
     private static readonly OrderStatus[] BookableStatuses = [OrderStatus.Confirmed, OrderStatus.Preparing];
 
+    // Oldest first: they have waited longest.
+    private static readonly SortMap<Order> AwaitingSorts = new SortMap<Order>()
+        .Add("orderDate", o => o.OrderDate)
+        .Default("orderDate")
+        .TieBreaker(o => o.Id);
+
     public async Task<ShipmentResponse> BookAsync(
         Guid orderId, BookShipmentRequest request, Guid userId, CancellationToken ct)
     {
@@ -103,15 +109,20 @@ public sealed class ShipmentService(
         return ToResponse(shipment);
     }
 
-    public Task<List<AwaitingShipmentResponse>> AwaitingAsync(CancellationToken ct) =>
-        dbContext.Orders.IgnoreQueryFilters([QueryFilters.SoftDelete]).AsNoTracking()
+    public Task<PagedResult<AwaitingShipmentResponse>> AwaitingAsync(PageQuery query, CancellationToken ct)
+    {
+        var q = dbContext.Orders.IgnoreQueryFilters([QueryFilters.SoftDelete]).AsNoTracking()
             .Where(o => BookableStatuses.Contains(o.Status))
-            .Where(o => !dbContext.Shipments.Any(s => s.OrderId == o.Id))
-            .OrderBy(o => o.OrderDate).ThenBy(o => o.Id)
+            .Where(o => !dbContext.Shipments.Any(s => s.OrderId == o.Id));
+
+        if (query.GetSearchPattern() is { } p)
+            q = q.Where(o => EF.Functions.ILike(o.Showroom!.Name, p, @"\"));
+
+        return AwaitingSorts.Apply(q, query.SortBy, query.SortDir)
             .Select(o => new AwaitingShipmentResponse(
                 o.Id, o.Showroom!.Name, o.Status, o.OrderDate, o.ShippingGovernorate, o.ShippingAddress))
-            .Take(200)
-            .ToListAsync(ct);
+            .ToPagedResultAsync(query, ct);
+    }
 
     /// Serialises with cancel and Shipped, which update this row, and with starting a checkout, which locks it.
     private Task LockOrderAsync(Guid orderId, CancellationToken ct) =>

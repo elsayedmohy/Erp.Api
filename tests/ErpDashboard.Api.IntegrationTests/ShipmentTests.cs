@@ -174,13 +174,39 @@ public class ShipmentTests(ApiFactory factory)
         var orderId = await PreparingOrderAsync(manager, "Damietta");
         var carrier = await CarrierWithRateAsync(manager, "Damietta", 600m);
 
-        var awaiting = await ReadJsonAsync(await SendAsync(HttpMethod.Get, "/api/shipments/awaiting", inventory));
+        var showroom = await ShowroomNameAsync(orderId);
+        var awaiting = await ReadJsonAsync(await SendAsync(HttpMethod.Get, $"/api/shipments/awaiting?search={showroom}", inventory));
         var book = await BookAsync(inventory, orderId, carrier);
         var orders = await SendAsync(HttpMethod.Get, $"/api/orders/{orderId}", inventory);
 
-        Assert.Contains(awaiting.EnumerateArray(), o => o.GetProperty("orderId").GetGuid() == orderId);
+        Assert.Equal(orderId, Assert.Single(awaiting.GetProperty("items").EnumerateArray()).GetProperty("orderId").GetGuid());
         Assert.Equal(HttpStatusCode.Created, book.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, orders.StatusCode);   // still no orders.read
+    }
+
+    // It used to stop at the 200 oldest orders, so a new one could never be found.
+    [Fact]
+    public async Task Awaiting_IsPaged_AndEveryOrderIsOnExactlyOnePage()
+    {
+        var manager = await TokenAsync(RoleIds.Manager);
+        var orders = new List<Guid>();
+        for (var i = 0; i < 3; i++) orders.Add(await PreparingOrderAsync(manager, "Cairo"));
+
+        var seen = new List<Guid>();
+        int total;
+        var page = 1;
+        do
+        {
+            var body = await ReadJsonAsync(await SendAsync(
+                HttpMethod.Get, $"/api/shipments/awaiting?page={page++}&pageSize=2", manager));
+            total = body.GetProperty("total").GetInt32();
+            var items = body.GetProperty("items").EnumerateArray().Select(o => o.GetProperty("orderId").GetGuid()).ToList();
+            Assert.InRange(items.Count, 1, 2);
+            seen.AddRange(items);
+        } while (seen.Count < total);
+
+        Assert.Equal(seen.Count, seen.Distinct().Count());
+        Assert.Subset(seen.ToHashSet(), orders.ToHashSet());
     }
 
     [Fact]
@@ -259,6 +285,9 @@ public class ShipmentTests(ApiFactory factory)
         Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
         return (await ReadJsonAsync(response)).GetProperty("id").GetGuid();
     }
+
+    private Task<string> ShowroomNameAsync(Guid orderId) =>
+        Db(db => db.Orders.IgnoreQueryFilters().Where(o => o.Id == orderId).Select(o => o.Showroom!.Name).SingleAsync());
 
     private async Task<bool> HasShipmentAsync(Guid orderId) => await Db(db => db.Shipments.AnyAsync(s => s.OrderId == orderId));
 

@@ -168,6 +168,12 @@ public class PaymentAttentionTests(ApiFactory factory) : IDisposable
         Assert.Equal(WebhookEventStatus.Resolved, stored.Status);
         Assert.NotNull(stored.ResolvedById);
 
+        var shown = (await Kit.ReadJsonAsync(await Kit.SendAsync(
+            HttpMethod.Get, $"/api/payments/webhook-events/{eventId}", accountant))).GetProperty("event");
+        Assert.Equal("Customer paid twice; refunded by hand", shown.GetProperty("resolutionNote").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(shown.GetProperty("resolvedByName").GetString()));
+        Assert.NotEqual(default, shown.GetProperty("resolvedAt").GetDateTime());
+
         Assert.Equal(HttpStatusCode.Conflict,
             (await Kit.SendAsync(HttpMethod.Post, url, accountant, new { note = "Again" })).StatusCode);
     }
