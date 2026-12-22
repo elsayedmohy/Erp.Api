@@ -101,6 +101,20 @@ public class InvoicePaymentStatusAgreementTests(ApiFactory factory)
         await AssertListAndDetailsAgreeAsync(token, showroomId, invoiceId, "Due");
     }
 
+    [Fact]
+    public async Task StatusFilter_ReturnsOnlyThatStatus()
+    {
+        var token = await TokenAsync(RoleIds.Accountant);
+        var (showroomId, invoiceId, _) = await IssuedInvoiceAsync(token, unitPrice: 1000m);
+
+        foreach (var status in new[] { "Issued", "Draft", "Cancelled" })
+        {
+            var page = await GetJsonAsync(token, $"/api/invoices?showroomId={showroomId}&status={status}");
+            var ids = page.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetGuid());
+            Assert.Equal(status == "Issued" ? [invoiceId] : [], ids);
+        }
+    }
+
     // ---------- the check every test makes ----------
 
     private async Task<JsonElement> AssertListAndDetailsAgreeAsync(
