@@ -52,7 +52,10 @@ if (app.Configuration.GetValue("Database:MigrateOnStartup", true))
 
 if (args.Contains("seed-demo"))
 {
-    await DemoDataSeeder.RunAsync(app.Services, app.Environment);
+    if (args.Contains("site"))
+        await DemoSiteSeeder.RunAsync(app.Services, app.Environment);
+    else
+        await DemoDataSeeder.RunAsync(app.Services, app.Environment);
     return;
 }
 

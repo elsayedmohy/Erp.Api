@@ -6,7 +6,9 @@ RUN npm ci --no-audit --no-fund
 COPY --from=portal angular.json tsconfig.json tsconfig.app.json ./
 COPY --from=portal public ./public
 COPY --from=portal src ./src
-RUN npx ng build --output-path /out
+# "production" is the public demo; compose.prod.yaml asks for "production,company", the real portal.
+ARG PORTAL_CONFIGURATION=production
+RUN npx ng build --configuration "$PORTAL_CONFIGURATION" --output-path /out
 
 FROM nginx:1.27-alpine
 COPY nginx.conf /etc/nginx/nginx.conf

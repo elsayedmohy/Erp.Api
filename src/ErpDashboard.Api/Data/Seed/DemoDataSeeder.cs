@@ -8,29 +8,79 @@ public sealed record DemoDataSize(
     int Invoices = 50_000,
     int Products = 300,
     int Showrooms = 120,
-    int Months = 24);
+    int Months = 24)
+{
+    /// The public demo site: enough to look real, quick to rebuild every night.
+    public static readonly DemoDataSize Site = new(Orders: 4_000, Invoices: 4_000, Products: 60, Showrooms: 24, Months: 12);
+}
 
 /// Two years of sales history so performance is measured on real volumes, not on 20 rows.
 /// Run on purpose only, with the API stopped:  dotnet run --project src/ErpDashboard.Api -- seed-demo
 ///
-/// It writes history straight to the tables. No business rule runs: no stock reservation,
-/// no approval, no payment provider. What it keeps consistent is what reports read:
-/// order totals, invoice totals (computed by InvoiceFactory itself), gapless invoice numbers
-/// that continue the real counter, and a stock ledger that reconciles.
+/// It writes history straight to the tables. No business rule runs: no approval, no payment provider.
+/// What it keeps consistent is what reports and the open orders need: order totals, invoice totals
+/// (computed by InvoiceFactory itself), gapless invoice numbers that continue the real counter,
+/// a stock ledger that reconciles, and reserved stock for every open order.
 public static class DemoDataSeeder
 {
     public const string SkuPrefix = "DEMO-";
     private const int RandomSeed = 20261123;   // same data on every run, so timings compare
     private const int BatchSize = 1_000;
 
-    private static readonly string[] Categories =
+    /// Orders wait this long before they are invoiced, so an accountant always has some to invoice.
+    private const int InvoiceAfterDays = 3;
+
+    private static readonly OrderStatus[] OpenStatuses =
+        [OrderStatus.Draft, OrderStatus.PendingApproval, OrderStatus.Confirmed, OrderStatus.Preparing];
+
+    private sealed record Item(
+        string Category, string Name, string Material, int Price, int LengthCm, int WidthCm, int HeightCm, int WeightKg);
+
+    private static readonly Item[] Items =
     [
-        "Bedrooms", "Dining Rooms", "Living Rooms", "Office", "Kids Rooms", "Outdoor",
-        "Kitchens", "Wardrobes", "Beds", "Tables", "Chairs", "Decor"
+        new("Beds", "king bed", "Beech", 18_500, 210, 190, 120, 95),
+        new("Dining Rooms", "dining table", "Oak", 14_000, 200, 100, 76, 70),
+        new("Living Rooms", "three-seat sofa", "Beech", 21_000, 220, 95, 90, 80),
+        new("Chairs", "dining chair", "Beech", 2_400, 48, 52, 96, 7),
+        new("Wardrobes", "four-door wardrobe", "MDF", 24_500, 200, 60, 220, 150),
+        new("Living Rooms", "armchair", "Beech", 7_800, 85, 88, 95, 28),
+        new("Living Rooms", "coffee table", "Walnut", 4_600, 110, 60, 45, 24),
+        new("Beds", "single bed", "Pine", 8_200, 200, 110, 105, 50),
+        new("Bedrooms", "nightstand", "Oak", 2_900, 50, 42, 55, 14),
+        new("Bedrooms", "dresser with mirror", "Oak", 11_500, 130, 48, 190, 75),
+        new("Office", "office desk", "MDF", 9_400, 160, 80, 75, 48),
+        new("Office", "bookcase", "Pine", 6_300, 90, 35, 200, 45),
+        new("Dining Rooms", "sideboard", "Walnut", 13_200, 180, 48, 90, 72),
+        new("Living Rooms", "TV unit", "MDF", 8_900, 200, 42, 50, 50),
+        new("Kids Rooms", "bunk bed", "Pine", 12_600, 205, 105, 165, 78),
+        new("Kids Rooms", "study desk", "MDF", 4_900, 110, 60, 75, 26),
+        new("Outdoor", "garden bench", "Beech", 5_200, 150, 60, 88, 24),
+        new("Kitchens", "kitchen island", "Oak", 16_800, 150, 80, 90, 98),
+        new("Chairs", "bar stool", "Beech", 2_100, 40, 40, 75, 6),
+        new("Decor", "carved mirror frame", "Walnut", 3_400, 90, 5, 120, 11)
     ];
 
-    private static readonly string[] Cities =
-        ["Damietta", "New Damietta", "Mansoura", "Cairo", "Giza", "Alexandria", "Tanta", "Zagazig", "Port Said"];
+    private static readonly string[] Styles =
+    [
+        "Classic", "Modern", "Royal", "Rustic", "Nordic", "Lotus", "Arabesque", "Heritage",
+        "Coastal", "Compact", "Carved", "Studio", "Palm", "Delta", "Ivory"
+    ];
+
+    // Invented names: 20 x 6 covers the 120 showrooms of the large run without a repeat.
+    private static readonly string[] ShowroomNames =
+    [
+        "El Nour", "Lotus", "Golden Oak", "Nile View", "El Yasmin", "Cedar", "El Safa", "Palm Tree", "Sphinx", "El Amal",
+        "Papyrus", "Royal Corner", "El Karam", "Blue Coast", "El Rowad", "Sunrise", "El Masa", "Old Harbour", "El Fayrouz", "Four Seasons"
+    ];
+
+    private static readonly string[] ShowroomKinds = ["Furniture", "Home", "Gallery", "Interiors", "Living", "Showroom"];
+
+    private static readonly (string Name, Governorate Governorate)[] Cities =
+    [
+        ("Damietta", Governorate.Damietta), ("New Damietta", Governorate.Damietta), ("Mansoura", Governorate.Dakahlia),
+        ("Cairo", Governorate.Cairo), ("Giza", Governorate.Giza), ("Alexandria", Governorate.Alexandria),
+        ("Tanta", Governorate.Gharbia), ("Zagazig", Governorate.Sharqia), ("Port Said", Governorate.PortSaid)
+    ];
 
     private static readonly (string Description, decimal Min, decimal Max)[] Services =
     [
@@ -66,9 +116,10 @@ public static class DemoDataSeeder
 
         db.ChangeTracker.AutoDetectChangesEnabled = false;
 
-        var products = await SeedCatalogAsync(db, stock, actorId, rng, size, ct);
+        var (products, available) = await SeedCatalogAsync(db, stock, actorId, rng, size, ct);
         var showrooms = await SeedShowroomsAsync(db, rng, size, ct);
         var orders = BuildOrders(rng, size, today, products, showrooms);
+        await ReserveAsync(db, stock, orders, available, ct);
         await InsertAsync(db, orders, ct);
 
         var invoices = BuildInvoices(rng, size, today, taxRate, dueDays, orders, showrooms);
@@ -84,19 +135,25 @@ public static class DemoDataSeeder
 
     // ---------- catalog and stock ----------
 
-    private static async Task<List<Product>> SeedCatalogAsync(
+    private static async Task<(List<Product> Products, Dictionary<Guid, int> Available)> SeedCatalogAsync(
         AppDbContext db, IStockService stock, Guid actorId, Random rng, DemoDataSize size, CancellationToken ct)
     {
-        var categories = Categories.Select(n => new Category { Id = Guid.NewGuid(), Name = $"Demo {n}" }).ToList();
-        db.Categories.AddRange(categories);
+        // Names are unique, and a development database may already have some of them.
+        var categories = await db.Categories.ToDictionaryAsync(c => c.Name, c => c.Id, ct);
+        foreach (var name in Items.Select(i => i.Category).Distinct().Where(n => !categories.ContainsKey(n)).ToList())
+            categories[name] = db.Categories.Add(new Category { Id = Guid.NewGuid(), Name = name }).Entity.Id;
+        var materials = await db.Materials.ToDictionaryAsync(m => m.Name, m => m.Id, ct);
+        foreach (var name in Items.Select(i => i.Material).Distinct().Where(n => !materials.ContainsKey(n)).ToList())
+            materials[name] = db.Materials.Add(new Material { Id = Guid.NewGuid(), Name = name }).Entity.Id;
 
         var products = new List<Product>(size.Products);
-        var openings = new List<(Guid ProductId, int Quantity)>(size.Products);
+        var openings = new Dictionary<Guid, int>(size.Products);
 
         for (var i = 1; i <= size.Products; i++)
         {
-            var category = categories[rng.Next(categories.Count)];
-            var price = Math.Round((decimal)(1_500 + rng.NextDouble() * 43_500), 0);
+            var item = Items[(i - 1) % Items.Length];
+            var style = Styles[((i - 1) % Items.Length + (i - 1) / Items.Length) % Styles.Length];
+            var price = Math.Round(item.Price * (decimal)(0.85 + rng.NextDouble() * 0.4) / 50) * 50;
             var reorderLevel = rng.Next(5, 31);
             // About 8% end up below their reorder level. At least 1: a zero change is not a stock movement.
             var quantity = rng.NextDouble() < 0.08 ? rng.Next(1, reorderLevel) : rng.Next(reorderLevel, 220);
@@ -104,15 +161,20 @@ public static class DemoDataSeeder
             var product = new Product
             {
                 Id = Guid.NewGuid(),
-                CategoryId = category.Id,
-                Name = $"{category.Name[5..]} model {i:D3}",
+                CategoryId = categories[item.Category],
+                MaterialId = materials[item.Material],
+                Name = $"{style} {item.Name}",
                 Sku = $"{SkuPrefix}{i:D4}",
                 UnitPrice = price,
                 CostPrice = Math.Round(price * (decimal)(0.55 + rng.NextDouble() * 0.15), 0),
-                ReorderLevel = reorderLevel
+                ReorderLevel = reorderLevel,
+                LengthCm = item.LengthCm,
+                WidthCm = item.WidthCm,
+                HeightCm = item.HeightCm,
+                WeightKg = item.WeightKg
             };
             products.Add(product);
-            openings.Add((product.Id, quantity));
+            openings.Add(product.Id, quantity);
         }
 
         db.Products.AddRange(products);
@@ -123,10 +185,10 @@ public static class DemoDataSeeder
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         foreach (var (productId, quantity) in openings)
             await stock.TryApplyAsync(new StockChange(
-                WarehouseIds.Main, productId, quantity, StockMovementType.OpeningBalance, actorId, Reason: "Demo data"), ct);
+                WarehouseIds.Main, productId, quantity, StockMovementType.OpeningBalance, actorId, Reason: "Opening count"), ct);
         await transaction.CommitAsync(ct);
 
-        return products;
+        return (products, openings);
     }
 
     private static async Task<List<Showroom>> SeedShowroomsAsync(
@@ -135,12 +197,14 @@ public static class DemoDataSeeder
         var showrooms = Enumerable.Range(1, size.Showrooms).Select(i => new Showroom
         {
             Id = Guid.NewGuid(),
-            Name = $"Demo Showroom {i:D3}",
+            Name = $"{ShowroomNames[(i - 1) % ShowroomNames.Length]} " +
+                   ShowroomKinds[((i - 1) % ShowroomNames.Length + (i - 1) / ShowroomNames.Length) % ShowroomKinds.Length],
             // One in five has no email: the real case that made Email optional.
             Email = rng.NextDouble() < 0.2 ? null : $"demo-showroom-{i:D3}@example.com",
-            PhoneNumber = $"010{rng.Next(10_000_000, 99_999_999)}",
+            // 019 is not a mobile prefix in Egypt: nobody can own a demo number.
+            PhoneNumber = $"019{rng.Next(10_000_000, 99_999_999)}",
             Address = $"{rng.Next(1, 200)} Furniture St",
-            City = Cities[rng.Next(Cities.Length)],
+            City = Cities[rng.Next(Cities.Length)].Name,
             Country = "Egypt",
             TaxId = $"{SkuPrefix}TAX-{i:D4}"
         }).ToList();
@@ -156,7 +220,7 @@ public static class DemoDataSeeder
     private static List<Order> BuildOrders(
         Random rng, DemoDataSize size, DateOnly today, List<Product> products, List<Showroom> showrooms)
     {
-        var governorates = Enum.GetValues<Governorate>();
+        var governorates = Cities.ToDictionary(c => c.Name, c => c.Governorate);
         var methods = new[] { PaymentMethod.Cash, PaymentMethod.CreditCard, PaymentMethod.Online };
         var dates = new DatePicker(rng, today, size.Months);
         var orders = new List<Order>(size.Orders);
@@ -165,6 +229,7 @@ public static class DemoDataSeeder
         {
             var date = dates.Next();
             var showroom = showrooms[Skewed(rng, showrooms.Count)];
+            var status = StatusFor(rng, today.DayNumber - date.DayNumber);
             var lines = new List<OrderLine>();
             var used = new HashSet<int>();
 
@@ -185,22 +250,53 @@ public static class DemoDataSeeder
                 });
             }
 
+            // What makes an order wait for approval: one line over the discount limit.
+            if (status == OrderStatus.PendingApproval)
+                lines[0].Discount = Math.Round(lines[0].UnitPrice * lines[0].Quantity * 0.15m, 2);
+
             orders.Add(new Order
             {
                 Id = Guid.NewGuid(),
                 ShowroomId = showroom.Id,
                 WarehouseId = WarehouseIds.Main,
                 OrderDate = date,
-                Status = StatusFor(rng, today.DayNumber - date.DayNumber),
+                Status = status,
                 PaymentMethod = methods[rng.Next(methods.Length)],
                 ShippingAddress = $"{showroom.Address}, {showroom.City}",
-                ShippingGovernorate = governorates[rng.Next(governorates.Length)],
+                ShippingGovernorate = governorates[showroom.City],
                 TotalAmount = lines.Sum(x => x.UnitPrice * x.Quantity - x.Discount), 
                 OrderLines = lines
             });
         }
 
         return orders;
+    }
+
+    /// Every open order holds its stock, as if it had been placed through the API. One that no longer fits is cancelled.
+    private static async Task ReserveAsync(
+        AppDbContext db, IStockService stock, List<Order> orders, Dictionary<Guid, int> available, CancellationToken ct)
+    {
+        var reserved = new Dictionary<Guid, int>();
+        foreach (var order in orders.Where(o => OpenStatuses.Contains(o.Status)))
+        {
+            if (order.OrderLines.Any(l => available[l.ProductId] < l.Quantity))
+            {
+                order.Status = OrderStatus.Cancelled;
+                continue;
+            }
+
+            foreach (var line in order.OrderLines)
+            {
+                available[line.ProductId] -= line.Quantity;
+                reserved[line.ProductId] = reserved.GetValueOrDefault(line.ProductId) + line.Quantity;
+            }
+        }
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        foreach (var (productId, quantity) in reserved)
+            if (!await stock.TryReserveAsync(WarehouseIds.Main, productId, quantity, ct))
+                throw new InvalidOperationException($"Demo product {productId} has less stock than its open orders need.");
+        await transaction.CommitAsync(ct);
     }
 
     // Old orders are mostly delivered; the last week holds the open ones the UI works on.
@@ -231,7 +327,8 @@ public static class DemoDataSeeder
     {
         var invoices = new List<Invoice>(size.Invoices);
 
-        foreach (var order in orders.Where(o => o.Status is OrderStatus.Shipped or OrderStatus.Delivered))
+        foreach (var order in orders.Where(o =>
+                     o.Status is OrderStatus.Shipped or OrderStatus.Delivered && o.OrderDate <= today.AddDays(-InvoiceAfterDays)))
         {
             if (invoices.Count == size.Invoices) break;
             var lines = InvoiceFactory.BuildLines(OrderInvoiceBuilder.Lines(order.OrderLines, taxRate));
@@ -346,7 +443,10 @@ public static class DemoDataSeeder
             var thisMonth = new DateOnly(today.Year, today.Month, 1);
             _monthStarts = Enumerable.Range(0, months).Select(i => thisMonth.AddMonths(i - months + 1)).ToArray();
 
-            var weights = _monthStarts.Select((m, i) => Math.Pow(1.03, i) * (m.Month >= 10 ? 1.25 : 1.0)).ToArray();
+            // The current month only gets its elapsed share; otherwise the 1st would hold a month of orders.
+            var elapsed = today.Day / (double)DateTime.DaysInMonth(today.Year, today.Month);
+            var weights = _monthStarts.Select((m, i) =>
+                Math.Pow(1.03, i) * (m.Month >= 10 ? 1.25 : 1.0) * (m == thisMonth ? elapsed : 1.0)).ToArray();
             var total = weights.Sum();
             var running = 0.0;
             _cumulative = weights.Select(w => running += w / total).ToArray();
