@@ -6,7 +6,7 @@ RUN npm ci --no-audit --no-fund
 COPY --from=portal angular.json tsconfig.json tsconfig.app.json ./
 COPY --from=portal public ./public
 COPY --from=portal src ./src
-# "production,demo" builds the public demo site (compose.demo.yaml).
+# "production" is the public demo; compose.prod.yaml asks for "production,company", the real portal.
 ARG PORTAL_CONFIGURATION=production
 RUN npx ng build --configuration "$PORTAL_CONFIGURATION" --output-path /out
 

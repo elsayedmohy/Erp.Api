@@ -20,9 +20,7 @@ services:
     image: erp-web:demo
     build:
       args:
-        PORTAL_CONFIGURATION: production,demo
-    volumes:
-      - ./nginx/demo.conf:/etc/nginx/demo.conf:ro
+        PORTAL_CONFIGURATION: production
 
   # Everything is rebuilt each night, so there is nothing to keep.
   backup:

@@ -1130,8 +1130,8 @@ Check it in the sandbox (test keys and Paymob's published test cards) before usi
 ### The public demo site
 
 A separate server where anyone can try the system with one click per role. `deploy/compose.demo.yaml` goes on top
-of the production setup: it seeds the [demo site data](#demo-site), builds the portal in demo mode, tells search
-engines to stay away, and has no backups. Payments and WhatsApp stay off.
+of the production setup: it seeds the [demo site data](#demo-site), uses the portal's default demo build, and has
+no backups. Search engines may list it. Payments and WhatsApp stay off.
 
 **Never put it on the server, or give it the secrets, of the real system.** Its passwords are public.
 
@@ -1152,9 +1152,6 @@ Reset it every night with `crontab -e` (01:00 UTC is after midnight in Cairo, so
 
 The site is down while it resets. The same run renews the Let's Encrypt certificate when it is due. After pulling
 a new version of either repository, run `reset-demo.sh --build` once.
-
-Last, set `demoUrl` in the portal's `src/environment/environment.ts` to the demo address and release the real
-portal: its landing page then shows "Try the demo".
 
 ---
 
