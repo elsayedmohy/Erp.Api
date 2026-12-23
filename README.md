@@ -1104,7 +1104,7 @@ deploy/scripts/backup-now.sh                        # a backup before a change
 deploy/scripts/restore-check.sh deploy/backups/<file>.dump   # restores into a throwaway Postgres and counts rows
 ```
 
-`deploy/.env.prod`, `deploy/.env.demo`, `deploy/certs/` and `deploy/backups/` are git-ignored. The portal and the API are released
+`deploy/.env.prod`, `deploy/.env.demo`, `deploy/.env.monsterasp`, `deploy/certs/` and `deploy/backups/` are git-ignored. The portal and the API are released
 together: rebuild with `up -d --build` after updating either checkout. If something else on the machine uses
 ports 80 and 443, set `HTTP_PORT` and `HTTPS_PORT` in `deploy/.env.prod`.
 
@@ -1152,6 +1152,18 @@ Reset it every night with `crontab -e` (01:00 UTC is after midnight in Cairo, so
 
 The site is down while it resets. The same run renews the Let's Encrypt certificate when it is due. After pulling
 a new version of either repository, run `reset-demo.sh --build` once.
+
+#### On MonsterASP.NET
+
+No Docker or nginx there: the API serves the portal from its `wwwroot` (`UsePortal`, same rules as `nginx.conf`).
+You need a website on .NET 10 and a PostgreSQL database with remote access, both used by nothing else.
+
+```bash
+cp deploy/.env.monsterasp.example deploy/.env.monsterasp   # fill in from the control panel
+deploy/scripts/deploy-monsterasp.sh                        # builds, empties and seeds the database, uploads, checks
+```
+
+Nothing resets it at night; run the script again for fresh data. It refuses a database that is not the demo.
 
 ---
 

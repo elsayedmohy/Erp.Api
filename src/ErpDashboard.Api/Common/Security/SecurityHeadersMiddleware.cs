@@ -11,7 +11,8 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next)
             headers.XFrameOptions = "DENY";
             headers["Referrer-Policy"] = "no-referrer";
 
-            if (!context.Request.Path.StartsWithSegments("/swagger"))
+            if (!context.Request.Path.StartsWithSegments("/swagger")
+                && !headers.ContainsKey("Content-Security-Policy"))
                 headers.ContentSecurityPolicy = "default-src 'none'; frame-ancestors 'none'";
 
             if (!headers.ContainsKey("Cache-Control"))

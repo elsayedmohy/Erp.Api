@@ -60,7 +60,10 @@ if (args.Contains("seed-demo"))
 }
 
 
-if (!app.Environment.IsProduction())
+// Hosts without nginx (MonsterASP.NET): the portal's build is in wwwroot and the API serves it.
+var servesPortal = app.Environment.WebRootFileProvider.GetFileInfo("index.html").Exists;
+
+if (!app.Environment.IsProduction() && !servesPortal)
 {
     app.UseSwagger();
     app.UseSwaggerUI();
@@ -86,6 +89,8 @@ if (app.Environment.IsProduction())
     app.UseHsts();
 
 app.UseHttpsRedirection();
+if (servesPortal)
+    app.UsePortal();
 app.UseCors("ERPPolicy");
 app.UseAuthentication();
 app.UseRateLimiter();

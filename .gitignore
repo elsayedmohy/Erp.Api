@@ -15,6 +15,7 @@ exports/
 
 deploy/.env.prod
 deploy/.env.demo
+deploy/.env.monsterasp
 deploy/certs/
 deploy/backups/
 # User-specific files (MonoDevelop/Xamarin Studio)
