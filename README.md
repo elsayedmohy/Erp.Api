@@ -97,6 +97,16 @@ docker compose run --rm api seed-demo
 
 Adds 300 products, 120 showrooms, 50,000 orders and 50,000 invoices over 24 months (prefix `DEMO-`, fixed random seed), then runs `ANALYZE`. It refuses to run in Production and does nothing if the demo data is already there. Use it to measure performance (see `measure.sh` and [Performance](#13-performance)).
 
+#### Demo site
+
+```bash
+docker compose run --rm api seed-demo site
+```
+
+Fills an **empty** database for a public demo: 60 products, 24 showrooms and 4,000 orders over 12 months, plus suppliers, purchase orders, carriers, shipments, a second warehouse with transfers, employees and draft invoices. Open orders hold their stock, so a visitor can approve, ship, cancel and invoice them.
+
+It also creates one account per role: `manager@demo.example`, `sales@demo.example`, `inventory@demo.example`, `accountant@demo.example` and `showroom@demo.example`. The password is `DemoAccounts.Password` in `Data/Seed/DemoSiteSeeder.cs`. It is **public on purpose**, and these accounts are never locked by wrong passwords, so the command refuses to run in Production and in any database that already has products. There is no demo admin.
+
 ### Locally
 
 ```bash
@@ -1094,7 +1104,7 @@ deploy/scripts/backup-now.sh                        # a backup before a change
 deploy/scripts/restore-check.sh deploy/backups/<file>.dump   # restores into a throwaway Postgres and counts rows
 ```
 
-`deploy/.env.prod`, `deploy/certs/` and `deploy/backups/` are git-ignored. The portal and the API are released
+`deploy/.env.prod`, `deploy/.env.demo`, `deploy/certs/` and `deploy/backups/` are git-ignored. The portal and the API are released
 together: rebuild with `up -d --build` after updating either checkout. If something else on the machine uses
 ports 80 and 443, set `HTTP_PORT` and `HTTPS_PORT` in `deploy/.env.prod`.
 
@@ -1116,6 +1126,35 @@ Check it in the sandbox (test keys and Paymob's published test cards) before usi
 | The same with a card that is declined | The checkout stays open and can be paid again |
 | Start a checkout and leave it for 30 minutes | Checkout Expired, order cancelled, stock released |
 | Start "Pay online" on an invoice, record the full amount as cash, then pay the open page | Finance → Refunds shows it as Voided or Refunded |
+
+### The public demo site
+
+A separate server where anyone can try the system with one click per role. `deploy/compose.demo.yaml` goes on top
+of the production setup: it seeds the [demo site data](#demo-site), builds the portal in demo mode, tells search
+engines to stay away, and has no backups. Payments and WhatsApp stay off.
+
+**Never put it on the server, or give it the secrets, of the real system.** Its passwords are public.
+
+You need a server with Docker, `git` and `jq`, open ports 80 and 443, and a DNS record that points to it.
+
+```bash
+# both repositories next to each other, then in ERP:
+cp deploy/.env.demo.example deploy/.env.demo        # fill in; new secrets
+deploy/scripts/reset-demo.sh --build                # builds, gets the certificate, seeds, starts
+deploy/scripts/smoke.sh .env.demo
+```
+
+Reset it every night with `crontab -e` (01:00 UTC is after midnight in Cairo, so "today" has orders):
+
+```
+0 1 * * * /path/to/ERP/deploy/scripts/reset-demo.sh >> /var/log/erp-demo-reset.log 2>&1
+```
+
+The site is down while it resets. The same run renews the Let's Encrypt certificate when it is due. After pulling
+a new version of either repository, run `reset-demo.sh --build` once.
+
+Last, set `demoUrl` in the portal's `src/environment/environment.ts` to the demo address and release the real
+portal: its landing page then shows "Try the demo".
 
 ---
 

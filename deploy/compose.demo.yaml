@@ -1,0 +1,29 @@
+# The public demo site, on its own server: the production stack with demo data and the demo portal.
+# Always used on top of compose.prod.yaml; deploy/scripts/reset-demo.sh does that.
+name: erp-demo
+
+services:
+  # Seeds instead of only migrating. "Demo" because demo data is refused in Production.
+  migrate:
+    command: ["seed-demo", "site"]
+    environment:
+      ASPNETCORE_ENVIRONMENT: Demo
+      Database__MigrateOnStartup: "true"
+
+  api:
+    environment:
+      ASPNETCORE_ENVIRONMENT: Demo
+      # The limit counts per user, and here all visitors of a role are one user.
+      RateLimits__PerClient__PermitLimit: "6000"
+
+  nginx:
+    image: erp-web:demo
+    build:
+      args:
+        PORTAL_CONFIGURATION: production,demo
+    volumes:
+      - ./nginx/demo.conf:/etc/nginx/demo.conf:ro
+
+  # Everything is rebuilt each night, so there is nothing to keep.
+  backup:
+    profiles: ["off"]

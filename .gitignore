@@ -14,6 +14,7 @@ exports/
 *.sln.docstates
 
 deploy/.env.prod
+deploy/.env.demo
 deploy/certs/
 deploy/backups/
 # User-specific files (MonoDevelop/Xamarin Studio)

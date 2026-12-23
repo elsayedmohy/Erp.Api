@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # After every deploy: is it up, behind TLS, with the headers, and can the admin log in?
+#   smoke.sh [env file]   e.g. smoke.sh .env.demo on the demo server
 set -euo pipefail
 cd "$(dirname "$0")/.."
-set -a; source .env.prod; set +a
+set -a; source "./${1:-.env.prod}"; set +a
 port="${HTTPS_PORT:-443}"
 base="https://${PUBLIC_HOST:-erp.local}:$port"
 curl_() { curl -sS --cacert certs/erp.crt --resolve "${PUBLIC_HOST:-erp.local}:$port:127.0.0.1" "$@"; }

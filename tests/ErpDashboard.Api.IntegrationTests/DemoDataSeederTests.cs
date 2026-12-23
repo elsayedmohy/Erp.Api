@@ -93,12 +93,12 @@ public class DemoDataSeederTests(ApiFactory factory)
     private static Task<List<Guid>> DemoShowroomIds(AppDbContext db) =>
         db.Showrooms.IgnoreQueryFilters([QueryFilters.Showroom])
             .Where(s => s.TaxId.StartsWith(DemoDataSeeder.SkuPrefix)).Select(s => s.Id).ToListAsync();
+}
 
-    private sealed class FakeEnvironment(string name) : IHostEnvironment
-    {
-        public string EnvironmentName { get; set; } = name;
-        public string ApplicationName { get; set; } = "test";
-        public string ContentRootPath { get; set; } = "";
-        public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = null!;
-    }
+internal sealed class FakeEnvironment(string name) : IHostEnvironment
+{
+    public string EnvironmentName { get; set; } = name;
+    public string ApplicationName { get; set; } = "test";
+    public string ContentRootPath { get; set; } = "";
+    public Microsoft.Extensions.FileProviders.IFileProvider ContentRootFileProvider { get; set; } = null!;
 }
